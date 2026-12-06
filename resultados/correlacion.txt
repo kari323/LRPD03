@@ -1,0 +1,12 @@
+LRPD 3 - Regresión lineal múltiple
+Registros recibidos: 194
+Registros analizados: 172
+Registros excluidos: 22
+IDs excluidos: 3, 10, 14, 21, 31, 51, 61, 62, 73, 74, 102, 103, 122, 127, 129, 161, 164, 188, 192, 196, 199, 200
+Pearson cintura-glucosa: r = -0.012723 ; p = 0.868428 ; IC95% = -0.162049 a 0.137172
+Modelo final M2: glucosa ~ circun_cintura + edad + sexo
+Pendiente por 10 cm: -0.0623 ; IC95% = -1.4866 a 1.362 ; p = 0.931285
+R2: 0.006938 ; R2 ajustado: -0.010795 ; p global: 0.759456
+Shapiro-Wilk p: 0.49782 ; Breusch-Pagan p: 0.53934
+Interpretación: la asociación ajustada se interpreta con la pendiente, su IC y su valor p.
+No se infiere causalidad.
