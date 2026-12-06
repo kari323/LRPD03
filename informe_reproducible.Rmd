@@ -1,0 +1,567 @@
+---
+title: "Glucosa y circunferencia de cintura: modelo de regresión lineal"
+subtitle: "LRPD 3 - Informe reproducible"
+author: "Integrantes: (completar nombres y roles)"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: paged
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", fig.width = 7, fig.height = 4.5,
+  fig.show = "asis", fig.keep = "all",
+  dev = "png", dpi = 150,
+  fig.path = "resultados/figuras/"
+)
+dir.create("resultados", showWarnings = FALSE, recursive = TRUE)
+dir.create(file.path("resultados", "figuras"), showWarnings = FALSE, recursive = TRUE)
+```
+
+
+> **Importante para visualizar las imágenes:** este archivo `.Rmd` no se ejecuta con
+> `source()`. Para que las tablas y figuras aparezcan dentro del informe, abra este archivo
+> en RStudio y pulse **Knit**, o ejecute
+> `rmarkdown::render("informe_reproducible.Rmd")`. Si desea ejecutar el script `.R`,
+> use `source("analisis.R")`; este guarda las figuras PNG en `resultados/` y también
+> muestra cuatro gráficos en la pestaña **Plots** cuando se ejecuta desde RStudio.
+
+# 1. Objetivo
+
+Evaluar si la **circunferencia de cintura** se asocia con la **glucosa**, ajustando por
+**edad y sexo**, mediante regresión lineal múltiple. Se comparan tres modelos y se
+documenta el procedimiento para que pueda repetirse desde una copia nueva del repositorio.
+
+El modelo principal definido antes de interpretar los resultados es:
+
+\[
+Glucosa_i = \beta_0 + \beta_1(Cintura_i) + \beta_2(Edad_i) +
+\beta_3(Sexo_i) + \varepsilon_i
+\]
+
+# 2. Datos
+
+```{r datos}
+archivo <- file.path("datos", "s14_glucosa_circun.csv")
+if (!file.exists(archivo)) {
+  stop("No se encuentra datos/s14_glucosa_circun.csv. Abra el proyecto desde su carpeta raíz.")
+}
+
+datos <- read.csv(
+  archivo,
+  fileEncoding = "UTF-8-BOM",
+  na.strings = c("", "NA"),
+  stringsAsFactors = FALSE
+)
+
+columnas_requeridas <- c(
+  "id", "edad", "sexo", "circun_cintura", "imc", "acido_urico",
+  "glucosa", "hdl", "trigliceridos", "sindrom_metabolico"
+)
+
+stopifnot(
+  all(columnas_requeridas %in% names(datos)),
+  !anyNA(datos$id),
+  !anyDuplicated(datos$id),
+  all(datos$edad >= 0, na.rm = TRUE),
+  all(datos$circun_cintura > 0, na.rm = TRUE),
+  all(datos$glucosa > 0, na.rm = TRUE),
+  all(datos$sexo %in% c("Femenino", "Masculino"))
+)
+
+datos$sexo <- factor(datos$sexo, levels = c("Femenino", "Masculino"))
+datos$sindrom_metabolico <- factor(datos$sindrom_metabolico)
+
+cat("Registros:", nrow(datos), "\n")
+cat("Variables:", ncol(datos), "\n")
+cat("Identificadores únicos:", length(unique(datos$id)), "\n")
+str(datos)
+```
+
+La base contiene variables demográficas, antropométricas y bioquímicas. El archivo CSV
+no incorpora una ficha técnica independiente; las unidades descritas en este informe
+(circunferencia en cm y glucosa en mg/dL) siguen la documentación del modelo de referencia
+entregado para esta actividad y deben contrastarse con el diccionario de datos de la asignatura.
+
+| Variable | Descripción |
+|---|---|
+| `id` | Identificador del registro |
+| `edad` | Edad en años |
+| `sexo` | Femenino o masculino |
+| `circun_cintura` | Circunferencia de cintura (cm, según la documentación de referencia) |
+| `imc` | Índice de masa corporal (kg/m², según la documentación de referencia) |
+| `acido_urico` | Ácido úrico |
+| `glucosa` | Glucosa (mg/dL, según la documentación de referencia) |
+| `hdl` | Colesterol HDL |
+| `trigliceridos` | Triglicéridos |
+| `sindrom_metabolico` | Registro de síndrome metabólico (sí/no) |
+
+## 2.1 Datos faltantes
+
+```{r faltantes}
+falt <- data.frame(
+  variable = names(datos),
+  n_NA = colSums(is.na(datos)),
+  pct_NA = round(100 * colMeans(is.na(datos)), 1),
+  row.names = NULL
+)
+knitr::kable(falt, digits = 1, caption = "Datos faltantes por variable")
+write.csv(falt, file.path("resultados", "faltantes.csv"), row.names = FALSE)
+
+sin_glucosa <- is.na(datos$glucosa)
+
+comparacion_faltantes <- data.frame(
+  variable = c("Circunferencia de cintura", "Edad", "Porcentaje masculino"),
+  con_glucosa = c(
+    mean(datos$circun_cintura[!sin_glucosa]),
+    mean(datos$edad[!sin_glucosa]),
+    100 * mean(datos$sexo[!sin_glucosa] == "Masculino")
+  ),
+  sin_glucosa = c(
+    mean(datos$circun_cintura[sin_glucosa]),
+    mean(datos$edad[sin_glucosa]),
+    100 * mean(datos$sexo[sin_glucosa] == "Masculino")
+  )
+)
+
+p_cintura_faltante <- t.test(circun_cintura ~ sin_glucosa, data = datos)$p.value
+p_edad_faltante <- t.test(edad ~ sin_glucosa, data = datos)$p.value
+p_sexo_faltante <- chisq.test(table(datos$sexo, sin_glucosa))$p.value
+
+comparacion_faltantes$p_valor <- c(
+  p_cintura_faltante, p_edad_faltante, p_sexo_faltante
+)
+
+knitr::kable(
+  comparacion_faltantes, digits = 3,
+  caption = "Comparación descriptiva de registros con y sin glucosa"
+)
+```
+
+Se identifican 22 registros sin valor de glucosa. En esta base, las comparaciones
+exploratorias de cintura, edad y distribución por sexo no muestran diferencias
+estadísticamente significativas entre registros con y sin glucosa. Esto no demuestra
+que los datos falten completamente al azar; el mecanismo de ausencia no puede verificarse
+solo con esta información.
+
+## 2.2 Base de análisis
+
+Para comparar los tres modelos sobre las mismas observaciones, se requieren casos completos
+en glucosa, circunferencia de cintura, edad, sexo, HDL, triglicéridos y ácido úrico.
+
+```{r base_modelo}
+variables_modelos <- c(
+  "glucosa", "circun_cintura", "edad", "sexo",
+  "hdl", "trigliceridos", "acido_urico"
+)
+
+completos <- complete.cases(datos[, variables_modelos])
+datos_m <- datos[completos, ]
+
+ids_excluidos <- datos$id[!completos]
+
+cat("Registros recibidos:", nrow(datos), "\n")
+cat("Registros analizados:", nrow(datos_m), "\n")
+cat("Registros excluidos:", sum(!completos), "\n")
+cat("ID excluidos:", paste(ids_excluidos, collapse = ", "), "\n")
+
+stopifnot(nrow(datos_m) == 172)
+```
+
+Se recibieron 194 registros y se analizaron 172. Se excluyeron 22 identificadores
+por presentar glucosa faltante. La variable IMC tiene 13 valores ausentes y síndrome
+metabólico 8; no se usan en los tres modelos comparados, por lo que no reducen el tamaño
+de la muestra analítica.
+
+# 3. Análisis descriptivo
+
+```{r descriptivo}
+vars <- c(
+  "edad", "circun_cintura", "imc", "acido_urico",
+  "glucosa", "hdl", "trigliceridos"
+)
+
+desc <- t(sapply(datos[vars], function(x) c(
+  n = sum(!is.na(x)),
+  media = mean(x, na.rm = TRUE),
+  de = sd(x, na.rm = TRUE),
+  mediana = median(x, na.rm = TRUE),
+  q1 = unname(quantile(x, 0.25, na.rm = TRUE)),
+  q3 = unname(quantile(x, 0.75, na.rm = TRUE)),
+  minimo = min(x, na.rm = TRUE),
+  maximo = max(x, na.rm = TRUE)
+)))
+
+knitr::kable(desc, digits = 2, caption = "Estadísticos descriptivos")
+knitr::kable(as.data.frame(table(datos$sexo)), caption = "Distribución por sexo")
+```
+
+```{r histogramas, fig.height=3.5}
+par(mfrow = c(1, 2))
+hist(
+  datos$glucosa, col = "#a6cee3", border = "white",
+  main = "Distribución de glucosa", xlab = "Glucosa (mg/dL)"
+)
+hist(
+  datos$circun_cintura, col = "#a6cee3", border = "white",
+  main = "Circunferencia de cintura", xlab = "Circunferencia (cm)"
+)
+par(mfrow = c(1, 1))
+```
+
+## 3.1 Diagrama de dispersión
+
+```{r dispersion}
+col_sexo <- ifelse(datos_m$sexo == "Masculino", "#1f78b4", "#c2185b")
+
+plot(
+  datos_m$circun_cintura, datos_m$glucosa,
+  pch = 19, col = col_sexo,
+  xlab = "Circunferencia de cintura (cm)",
+  ylab = "Glucosa (mg/dL)",
+  main = paste0("Glucosa y cintura (n = ", nrow(datos_m), ")")
+)
+
+abline(
+  lm(glucosa ~ circun_cintura, data = datos_m),
+  lty = 2, lwd = 2
+)
+
+lines(
+  lowess(datos_m$circun_cintura, datos_m$glucosa),
+  col = "grey40", lwd = 2
+)
+
+legend(
+  "topright",
+  c("Femenino", "Masculino", "Recta lineal", "Lowess"),
+  pch = c(19, 19, NA, NA),
+  lty = c(NA, NA, 2, 1),
+  col = c("#c2185b", "#1f78b4", "black", "grey40"),
+  bty = "n"
+)
+```
+
+El diagrama permite examinar la forma de la asociación sin ajustar por otras variables.
+La recta y la curva Lowess se incluyen como herramientas descriptivas; la inferencia
+principal se realiza con los modelos de regresión especificados.
+
+## 3.2 Correlación
+
+```{r correlacion}
+cp <- cor.test(
+  datos_m$circun_cintura, datos_m$glucosa,
+  method = "pearson", alternative = "two.sided"
+)
+cs <- cor.test(
+  datos_m$circun_cintura, datos_m$glucosa,
+  method = "spearman", exact = FALSE
+)
+
+tabla_cor <- data.frame(
+  metodo = c("Pearson", "Spearman"),
+  coeficiente = c(unname(cp$estimate), unname(cs$estimate)),
+  p_valor = c(cp$p.value, cs$p.value)
+)
+
+knitr::kable(tabla_cor, digits = 4, caption = "Correlación entre glucosa y cintura")
+```
+
+# 4. Comparación de modelos de regresión
+
+Se ajustan tres modelos utilizando los mismos 172 registros:
+
+- **M1:** glucosa explicada por circunferencia de cintura.
+- **M2:** cintura ajustada por edad y sexo.
+- **M3:** M2 más HDL, triglicéridos y ácido úrico.
+
+```{r modelos}
+m1 <- lm(glucosa ~ circun_cintura, data = datos_m)
+
+m2 <- lm(
+  glucosa ~ circun_cintura + edad + sexo,
+  data = datos_m
+)
+
+m3 <- lm(
+  glucosa ~ circun_cintura + edad + sexo +
+    hdl + trigliceridos + acido_urico,
+  data = datos_m
+)
+
+comp <- data.frame(
+  modelo = c(
+    "M1: cintura",
+    "M2: cintura + edad + sexo (modelo final)",
+    "M3: M2 + HDL + triglicéridos + ácido úrico"
+  ),
+  n = c(nobs(m1), nobs(m2), nobs(m3)),
+  R2 = sapply(list(m1, m2, m3), function(m) summary(m)$r.squared),
+  R2_ajustado = sapply(list(m1, m2, m3), function(m) summary(m)$adj.r.squared),
+  AIC = sapply(list(m1, m2, m3), AIC)
+)
+
+knitr::kable(comp, digits = 4, caption = "Comparación de modelos con la misma muestra")
+write.csv(comp, file.path("resultados", "comparacion_modelos.csv"), row.names = FALSE)
+
+anova(m2, m3)
+```
+
+El **modelo final definido para este informe es M2**, que estima la asociación entre
+circunferencia de cintura y glucosa ajustando por edad y sexo. Estas covariables se
+incluyen por criterio de ajuste establecido antes de interpretar los resultados.
+M3 permite examinar si añadir HDL, triglicéridos y ácido úrico mejora el ajuste.
+La comparación estadística y los criterios de información se reportan sin ocultar
+que un modelo más complejo no necesariamente es mejor.
+
+El IMC no se incorpora porque presenta 13 valores faltantes y una correlación alta
+con la circunferencia de cintura en los registros disponibles; incluir ambas medidas
+antropométricas simultáneamente podría dificultar la interpretación de sus coeficientes.
+
+```{r correlacion_imc}
+cor_imc_cintura <- cor(
+  datos$circun_cintura, datos$imc,
+  use = "complete.obs", method = "pearson"
+)
+cat("Correlación cintura-IMC:", round(cor_imc_cintura, 4), "\n")
+```
+
+# 5. Modelo final
+
+```{r final}
+sm <- summary(m2)
+ci <- confint(m2)
+
+tabla_final <- data.frame(
+  termino = names(coef(m2)),
+  estimacion = unname(coef(m2)),
+  error_estandar = sm$coefficients[, 2],
+  IC_inferior = ci[, 1],
+  IC_superior = ci[, 2],
+  p_valor = sm$coefficients[, 4],
+  row.names = NULL
+)
+
+knitr::kable(
+  tabla_final, digits = 4,
+  caption = "Modelo final M2: glucosa ajustada por cintura, edad y sexo"
+)
+
+write.csv(
+  tabla_final, file.path("resultados", "modelo_final.csv"),
+  row.names = FALSE
+)
+
+f <- sm$fstatistic
+p_modelo <- pf(f[1], f[2], f[3], lower.tail = FALSE)
+
+cat(sprintf(
+  "R2 = %.4f; R2 ajustado = %.4f; sigma = %.2f mg/dL; F(%d, %d) = %.3f; p = %.4f\n",
+  sm$r.squared, sm$adj.r.squared, sm$sigma, f[2], f[3], f[1], p_modelo
+))
+
+b10 <- 10 * coef(m2)["circun_cintura"]
+ci10 <- 10 * ci["circun_cintura", ]
+
+cat(sprintf(
+  "Cambio estimado por cada 10 cm de cintura: %.3f mg/dL (IC 95%% %.3f a %.3f)\n",
+  b10, ci10[1], ci10[2]
+))
+```
+
+La pendiente de cintura representa el cambio promedio estimado en glucosa por cada
+centímetro adicional de circunferencia, manteniendo constantes la edad y el sexo.
+El intervalo de confianza y el valor p permiten evaluar la precisión y la evidencia
+estadística de esta asociación ajustada.
+
+## 5.1 Glucosa predicha por el modelo final
+
+```{r efecto}
+nd <- expand.grid(
+  circun_cintura = seq(
+    min(datos_m$circun_cintura),
+    max(datos_m$circun_cintura),
+    length.out = 60
+  ),
+  edad = mean(datos_m$edad),
+  sexo = levels(datos_m$sexo)
+)
+
+pr <- cbind(nd, predict(m2, newdata = nd, interval = "confidence"))
+
+plot(
+  NA,
+  xlim = range(nd$circun_cintura),
+  ylim = range(pr$lwr, pr$upr),
+  xlab = "Circunferencia de cintura (cm)",
+  ylab = "Glucosa predicha (mg/dL)",
+  main = "Glucosa predicha por el modelo final (IC 95 %)"
+)
+
+cols <- c(Femenino = "#c2185b", Masculino = "#1f78b4")
+
+for (s in levels(nd$sexo)) {
+  z <- pr[pr$sexo == s, ]
+  polygon(
+    c(z$circun_cintura, rev(z$circun_cintura)),
+    c(z$lwr, rev(z$upr)),
+    col = adjustcolor(cols[s], 0.2), border = NA
+  )
+  lines(z$circun_cintura, z$fit, col = cols[s], lwd = 2)
+}
+
+legend("topright", names(cols), col = cols, lwd = 2, bty = "n")
+mtext("Edad fijada en su media", side = 1, line = 4, cex = 0.8)
+```
+
+# 6. Diagnóstico del modelo
+
+```{r diagnostico, fig.height=6}
+par(mfrow = c(2, 2))
+plot(m2)
+par(mfrow = c(1, 1))
+```
+
+```{r pruebas}
+n <- nrow(datos_m)
+k <- length(coef(m2))
+
+# Prueba de Shapiro-Wilk para los residuos
+p_shapiro <- shapiro.test(resid(m2))$p.value
+
+# Prueba de Breusch-Pagan calculada mediante el estadístico LM
+aux <- lm(I(resid(m2)^2) ~ circun_cintura + edad + sexo, data = datos_m)
+LM <- n * summary(aux)$r.squared
+p_bp <- pchisq(LM, df = k - 1, lower.tail = FALSE)
+
+# VIF para las variables explicativas del modelo
+X <- model.matrix(m2)[, -1, drop = FALSE]
+vif <- sapply(seq_len(ncol(X)), function(j) {
+  otros <- X[, -j, drop = FALSE]
+  r2_aux <- summary(lm(X[, j] ~ otros))$r.squared
+  1 / (1 - r2_aux)
+})
+names(vif) <- colnames(X)
+
+cook <- cooks.distance(m2)
+lev <- hatvalues(m2)
+
+tabla_diag <- data.frame(
+  prueba = c(
+    "Shapiro-Wilk de residuos (p)",
+    "Breusch-Pagan (p)",
+    "Distancia de Cook máxima",
+    "Casos con Cook > 4/n",
+    "Casos con apalancamiento > 3k/n"
+  ),
+  resultado = c(
+    p_shapiro,
+    p_bp,
+    max(cook),
+    sum(cook > 4 / n),
+    sum(lev > 3 * k / n)
+  )
+)
+
+knitr::kable(tabla_diag, digits = 4, caption = "Diagnóstico del modelo final")
+knitr::kable(
+  data.frame(variable = names(vif), VIF = as.numeric(vif)),
+  digits = 3, caption = "Factor de inflación de la varianza"
+)
+```
+
+Los contrastes de diagnóstico son herramientas complementarias. Un valor p mayor
+que 0.05 no demuestra que el supuesto correspondiente se cumpla; la evaluación
+también requiere revisar los gráficos de residuos y considerar el tamaño de muestra.
+
+## 6.1 Sensibilidad ante observaciones influyentes
+
+```{r sensibilidad}
+ajuste_sin <- function(mascara, etiqueta) {
+  mm <- lm(
+    glucosa ~ circun_cintura + edad + sexo,
+    data = datos_m[mascara, ]
+  )
+  ci_m <- confint(mm)["circun_cintura", ] * 10
+
+  data.frame(
+    escenario = etiqueta,
+    n = nobs(mm),
+    beta_10cm = 10 * coef(mm)["circun_cintura"],
+    IC_inf = ci_m[1],
+    IC_sup = ci_m[2],
+    p = summary(mm)$coefficients["circun_cintura", 4],
+    row.names = NULL
+  )
+}
+
+sens <- rbind(
+  ajuste_sin(rep(TRUE, n), "Modelo final"),
+  ajuste_sin(cook <= 4 / n, "Sin Cook > 4/n"),
+  ajuste_sin(lev <= 3 * k / n, "Sin apalancamiento alto"),
+  ajuste_sin(datos_m$circun_cintura <= 140, "Sin cintura > 140 cm")
+)
+
+knitr::kable(sens, digits = 3, caption = "Sensibilidad: efecto por 10 cm de cintura")
+write.csv(sens, file.path("resultados", "sensibilidad.csv"), row.names = FALSE)
+
+# Evaluación exploratoria de interacción entre cintura y sexo
+mi <- lm(
+  glucosa ~ circun_cintura * sexo + edad,
+  data = datos_m
+)
+knitr::kable(
+  data.frame(
+    termino = rownames(summary(mi)$coefficients),
+    summary(mi)$coefficients,
+    row.names = NULL
+  ),
+  digits = 4,
+  caption = "Modelo exploratorio con interacción cintura por sexo"
+)
+```
+
+# 7. Conclusión y limitaciones
+
+Con el modelo M2, la asociación entre circunferencia de cintura y glucosa se interpreta
+ajustando por edad y sexo. La conclusión se construye con el coeficiente, su intervalo
+de confianza y el valor p que se generan al ejecutar el documento.
+
+La base contiene 194 registros; el análisis utiliza casos completos para las variables
+del modelo. Los resultados corresponden a la base recibida y no deben interpretarse
+como evidencia causal. No se cuenta aquí con información suficiente sobre el diseño
+de muestreo ni la población de referencia para generalizar los resultados.
+
+Las conclusiones deben considerar el tamaño de muestra, la posible ausencia no aleatoria
+de glucosa, la especificación del modelo y la evaluación de sus supuestos. La asociación
+bivariada y el efecto ajustado responden preguntas distintas y no deben confundirse.
+
+# 8. Reproducibilidad
+
+Este documento contiene los pasos de importación, validación, tratamiento de faltantes,
+descripción, comparación de modelos, ajuste final y diagnóstico. Para reproducirlo:
+
+1. Clonar el repositorio o abrir la carpeta del proyecto.
+2. Abrir `LRPD3_RMarkdown_Glucosa_Cintura.Rproj` en RStudio.
+3. Verificar que `datos/s14_glucosa_circun.csv` esté presente.
+4. Instalar los paquetes requeridos si no están instalados:
+   `install.packages(c("rmarkdown", "knitr"))`.
+5. Abrir `informe_reproducible.Rmd` y pulsar **Knit**, o ejecutar:
+   `rmarkdown::render("informe_reproducible.Rmd")`.
+
+```{r sesion}
+sessionInfo()
+writeLines(
+  capture.output(sessionInfo()),
+  file.path("resultados", "sesion.txt")
+)
+```
+
+Los archivos `resultados/*.csv`, los gráficos de `resultados/figuras/` y `resultados/sesion.txt`
+se regeneran al ejecutar el documento. La carpeta `resultados/` se mantiene fuera del control
+de versiones porque contiene salidas derivadas.
