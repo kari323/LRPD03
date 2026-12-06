@@ -1,5 +1,6 @@
 # LRPD03
 Para el LRPD 3 trabajaré con la relación entre glucosa y circunferencia de cintura
+
 ## Contenido
 - `informe_reproducible.Rmd`: informe reproducible editable, basado en el modelo de referencia adjunto.
 - `analisis.R`: script independiente que ejecuta el mismo análisis y genera archivos en `resultados/`.
